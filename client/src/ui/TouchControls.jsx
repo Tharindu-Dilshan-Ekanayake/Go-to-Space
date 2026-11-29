@@ -7,10 +7,16 @@ import { GRADIENTS } from './hud/style'
 /** Joystick travel radius, in CSS pixels. */
 const RADIUS = 56
 
-function detectTouch() {
+/**
+ * Phones and tablets: a finger is the main pointer. A laptop with a touchscreen reports
+ * touch points too, but its main pointer is the mouse: it's treated as a "hybrid" - the
+ * controls appear on the first touch and step aside again once the mouse or keyboard is used.
+ */
+function primaryIsTouch() {
   if (typeof window === 'undefined') return false
-  return window.matchMedia?.('(pointer: coarse)').matches || navigator.maxTouchPoints > 0
+  return Boolean(window.matchMedia?.('(pointer: coarse)').matches)
 }
+const MOVE_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'])
 
 /** The chunky round look of the HUD's buttons, sized in CSS pixels. */
 const roundButton = (size, background) => ({
@@ -30,7 +36,8 @@ const roundButton = (size, background) => ({
  * never re-renders React.
  */
 export function TouchControls() {
-  const [isTouch, setIsTouch] = useState(detectTouch)
+  const [isTouch, setIsTouch] = useState(primaryIsTouch)
+  const [hybrid] = useState(() => !primaryIsTouch())
   const baseRef = useRef(null)
   const knobRef = useRef(null)
   const active = useRef({ id: null, x: 0, y: 0 })
@@ -48,14 +55,33 @@ export function TouchControls() {
     runtime.input.jump = false
   }, [panelOpen])
 
-  // A touchscreen laptop can start with a mouse; show the controls on first touch.
+  // A touchscreen laptop starts with the mouse: the controls show on the first touch, and
+  // hide again when the mouse is clicked or a movement key pressed. (Phones and tablets
+  // keep them always.)
   useEffect(() => {
-    if (isTouch) return undefined
-    const onTouch = (e) => {
+    if (!hybrid) return undefined
+    const onPointer = (e) => {
       if (e.pointerType === 'touch') setIsTouch(true)
+      else if (e.pointerType === 'mouse') setIsTouch(false)
     }
-    window.addEventListener('pointerdown', onTouch)
-    return () => window.removeEventListener('pointerdown', onTouch)
+    const onKey = (e) => {
+      if (MOVE_KEYS.has(e.code)) setIsTouch(false)
+    }
+    window.addEventListener('pointerdown', onPointer)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('pointerdown', onPointer)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [hybrid])
+
+  // Hidden (a hybrid laptop going back to the mouse): nothing may stay held.
+  useEffect(() => {
+    if (isTouch) return
+    active.current.id = null
+    runtime.input.joyX = 0
+    runtime.input.joyY = 0
+    runtime.input.jump = false
   }, [isTouch])
 
   useEffect(

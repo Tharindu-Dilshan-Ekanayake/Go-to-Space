@@ -10,7 +10,8 @@ import { closeStorage, openStorage, storageKind } from './db.js'
 import { gemsWebhook, startGemsPoller } from './gems.js'
 import { installRoomReporter } from './legionRoomReporter.js'
 import { startLeaderboards } from './leaderboards.js'
-import { activePlayers } from './registry.js'
+import { readMetrics } from './metrics.js'
+import { activePlayers, liveRooms } from './registry.js'
 import { GameRoom } from './rooms/GameRoom.js'
 
 // Bloxity Legion injects PORT (HTTP and WebSocket share it); 2567 is Colyseus's usual.
@@ -41,7 +42,7 @@ function routes(app) {
 
   app.get('/api/health', (_req, res) => {
     // `game` lets a development client tell this server from another project's.
-    res.json({ ok: true, game: 'go-to-space', players: activePlayers.size, db: storageKind() })
+    res.json({ ok: true, game: 'go-to-space', db: storageKind(), ...readMetrics({ players: activePlayers.size, rooms: liveRooms.size }) })
   })
 
   /**

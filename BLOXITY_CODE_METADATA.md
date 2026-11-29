@@ -57,6 +57,33 @@ boards keep the column names the rows already had: `rebirths` holds deliveries,
 - Profiles are version 2 (`shared/logic.js` `PROFILE_VERSION`); a save from the earlier
   game on this slug loads as a fresh profile.
 
+## Capacity
+
+One pod runs several rooms of 16 players (`seatCap` 64 in the deploy workflow = four
+rooms). Measured with `npm run loadtest -- <bots> [seconds]` in `server/` (bots walking
+about at 20 position reports a second, one core of a fast dev machine):
+
+| players on one pod | CPU of one core | event-loop lag p99 | memory |
+|---|---|---|---|
+| 64  | ~13% | ~21 ms | ~74 MB |
+| 320 | ~46% | ~32 ms | ~105 MB |
+| 640 | ~91% | ~34 ms | ~140 MB |
+
+Each player costs about 0.14% of a core and ~4.5 KB/s of traffic (16 per room, 20 updates
+a second). A Legion pod is 1 vCPU and probably slower than a dev machine, hence 64, not
+more. `/api/health` reports `cpuPct`, `loopLagMs`, `rssMb`, `players` and `rooms` for
+watching a live pod: keep `loopLagMs.p99` under ~50 and add pods before it climbs.
+
+What keeps it cheap: the autosave and the leaderboard refresh write only profiles that
+changed (the playtime clock alone is written every 2 minutes); position reports faster
+than 30 ms apart are dropped; the shared state holds only what others need to draw you.
+
+Smooth movement: clients send positions 20 times a second with their own clock (`t`), the
+server patches at 20 Hz, and each client plays other players back on the sender's
+timeline, delayed just enough (80-260 ms, adapting per player) to cover jitter, and
+carrying on briefly along a player's heading if an update is late. See
+`client/src/net/remotePlayers.js` and `client/src/game/remote/RemotePlayers.jsx`.
+
 ## Screen ads
 
 `ads.declareScreens({ panel: { show: true }, gameplay: { show: false } })` once after init.

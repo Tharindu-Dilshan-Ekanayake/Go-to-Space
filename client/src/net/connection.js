@@ -11,7 +11,8 @@ import { createLocalServer } from './localServer'
 import { clearRemotePlayers, removeRemotePlayer, upsertRemotePlayer } from './remotePlayers'
 
 /** Position reports per second (the server validates each against the last). */
-const POSITION_HZ = 10
+/** Position reports a second (the server drops anything much faster; it patches at the same rate). */
+const POSITION_HZ = 20
 const JOIN_RETRIES = 4
 const RETRY_DELAY_MS = 4000
 /** Server code for "you joined from another window". */
@@ -283,7 +284,8 @@ function attachRoom(room, identity, Callbacks, endpoint, gen) {
     if (!moved && a === last.a && now - lastSentAt < 1000) return
     last = { x: p.x, y: p.y, z: p.z, a }
     lastSentAt = now
-    room.send('pos', { x: p.x, y: p.y, z: p.z, r: runtime.player.yaw, a })
+    // `t`: this report's time on our clock, so others can play us back smoothly.
+    room.send('pos', { x: p.x, y: p.y, z: p.z, r: runtime.player.yaw, a, t: Math.round(now) })
   }, 1000 / POSITION_HZ)
 
   room.onDrop(() => getGame().setNet({ mode: 'connecting', message: 'Reconnecting…' }))

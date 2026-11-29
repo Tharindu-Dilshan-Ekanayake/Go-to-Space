@@ -15,9 +15,21 @@ import { GameState, PlayerState } from './schema.js'
 const MAX_CLIENTS = 16
 const RECONNECT_SECONDS = 20
 const AUTOSAVE_MS = 30_000
-/** State patches to clients, and the training simulation, per second. */
-const PATCH_HZ = 15
+/**
+ * State patches to clients, and the simulation, per second. 20 patches a second matches the
+ * clients' 20 position reports a second, so every move reaches everyone in the room as
+ * soon as it's made and other players glide instead of stepping. (A pod can hold ~64
+ * players at this rate with room to spare: see BLOXITY_CODE_METADATA.md, Capacity.)
+ */
+const PATCH_HZ = 20
 const SIM_HZ = 10
+/** Position reports faster than this (one per 30 ms) are dropped: a client flooding the pod. */
+const MIN_POS_GAP_MS = 30
+/**
+ * A profile that hasn't changed (apart from its playtime clock) is rewritten at most this
+ * often by the autosave; anything that did change is written at the next autosave.
+ */
+const IDLE_SAVE_MS = 2 * 60_000
 /** Allowance on top of max speed for a position update to be accepted. */
 const MOVE_SLACK = 2.5
 /** Close code used when the same player joins somewhere else (4000-4010 are Colyseus's own). */
@@ -87,7 +99,7 @@ export class GameRoom extends Room {
       this.syncPlayer(client.sessionId)
     })
 
-    this.autosave = setInterval(() => this.saveAll(), AUTOSAVE_MS)
+    this.autosave = setInterval(() => this.saveAll(false), AUTOSAVE_MS)
   }
 
   /**
@@ -250,8 +262,26 @@ export class GameRoom extends Room {
     }
   }
 
-  saveAll() {
-    return Promise.all([...this.members.values()].map((m) => (m.kicked ? null : saveProfile(m.session.profile, m.owner))))
+  /**
+   * Saves everyone (`force`: all of them, as when the pod shuts down). The autosave only
+   * writes profiles that changed - the playtime clock alone doesn't count, and is written
+   * every IDLE_SAVE_MS - so a lobby of players standing about costs the database nothing.
+   */
+  saveAll(force = true) {
+    const now = Date.now()
+    return Promise.all(
+      [...this.members.values()].map((m) => {
+        if (m.kicked) return null
+        if (!force) {
+          const { stats, lastSeen: _lastSeen, oxygen: _oxygen, ...rest } = m.session.profile
+          const key = JSON.stringify({ ...rest, stats: { ...stats, playtime: 0 } })
+          if (key === m.savedKey && now - (m.savedAt || 0) < IDLE_SAVE_MS) return null
+          m.savedKey = key
+          m.savedAt = now
+        }
+        return saveProfile(m.session.profile, m.owner)
+      }),
+    )
   }
 
   updateListing() {
@@ -292,6 +322,9 @@ export class GameRoom extends Room {
     if (![x, y, z].every(Number.isFinite)) return
 
     const now = Date.now()
+    // Drop a flood of reports: nobody honest sends more than ~20 a second.
+    if (now - (member.lastPosRecvAt || 0) < MIN_POS_GAP_MS) return
+    member.lastPosRecvAt = now
     const dt = Math.max(0.05, (now - member.lastPosAt) / 1000)
     const dist = Math.hypot(x - member.lastPos.x, z - member.lastPos.z)
     if (dist > MAX_MOVE_SPEED * dt + MOVE_SLACK) {
@@ -305,6 +338,8 @@ export class GameRoom extends Room {
     player.y = Math.max(0, Math.min(y, MAX_HEIGHT))
     player.z = clamped.z
     player.rotY = Number(msg.r) || 0
+    const sent = Number(msg.t)
+    player.t = Number.isFinite(sent) && sent >= 0 && sent < 4294967295 ? Math.floor(sent) : 0
     player.anim = ANIMS.includes(msg.a) || (typeof msg.a === 'string' && EMOTE_ANIM.test(msg.a)) ? msg.a : 'idle'
   }
 

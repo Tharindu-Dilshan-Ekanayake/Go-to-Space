@@ -33,9 +33,13 @@ on:
 
 env:
   GAME_ID: go-to-space
-  # Seats per pod: the Colyseus room's maxClients (GameRoom.js MAX_CLIENTS). When a pod
-  # fills to it, Legion's matchmaker starts another.
-  SEAT_CAP: 16
+  # Seats per POD. A room holds 16 players (GameRoom.js MAX_CLIENTS) and a pod runs
+  # several rooms - Colyseus opens the next one as each fills - so a pod takes 64: four
+  # rooms. Measured (server/loadtest, `npm run loadtest`): 64 players use about 13% of a
+  # core, 640 use about 95%, so 64 leaves a wide margin even on a slow 1 vCPU pod, and
+  # 300 players need 5 pods instead of 19. When a pod fills to it, Legion's matchmaker
+  # starts another.
+  SEAT_CAP: 64
 
 concurrency:
   group: deploy-${{ github.ref_name }}

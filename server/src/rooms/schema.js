@@ -14,6 +14,11 @@ export const PlayerState = schema(
     y: t.float32(),
     z: t.float32(),
     rotY: t.float32(),
+    /**
+     * When their client made this position report, on THEIR clock (ms). Others play them
+     * back on that timeline, so network jitter doesn't show as stutter.
+     */
+    t: t.uint32(),
     /** 'idle' | 'walk' | 'jump' | 'fly' (jetpack) | 'emote:<Boxity emote id>' */
     anim: t.string(),
     /** What their Bloxity avatar wears, as JSON `{ equipped, proportions }` ('' = base). */

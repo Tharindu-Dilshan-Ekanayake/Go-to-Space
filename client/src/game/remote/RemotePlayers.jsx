@@ -10,8 +10,6 @@ import { createBoxInstances, disposeBlocks } from '../blocks'
 import { sharedMaterials, STYLE } from '../materials'
 import { hideNameplatesFrom, NAMEPLATE_POOL_SIZE, placeNameplate } from './nameplates'
 
-/** Remote players are drawn this far in the past, so 10 Hz updates interpolate. */
-const INTERP_DELAY_MS = 110
 /** Everyone else a full 16-player room can hold. */
 const MAX_REMOTES = 15
 /** Six blocks of body, the suit's pack and a package crate. */
@@ -72,19 +70,46 @@ function lerpAngle(a, b, t) {
   return a + d * t
 }
 
-/** Interpolates a remote player to `renderTime`. */
-function interpolate(r, renderTime) {
+/** The shortest and longest a player is drawn behind real time (ms). */
+const MIN_DELAY_MS = 80
+const MAX_DELAY_MS = 260
+/** How far past their newest update we'll carry on along their last heading (ms). */
+const MAX_EXTRAPOLATE_MS = 150
+
+/**
+ * Moves a remote player to where they are `now`, drawn a little behind real time so that
+ * there's always a newer update to glide towards: the delay is their update spacing plus
+ * how late updates have been running (a calm connection ~100 ms, a jittery phone up to
+ * ~260), changing by at most a millisecond a frame so it never visibly speeds or slows them. If an update runs
+ * late anyway they keep going along their last heading, easing to a stop, rather than
+ * freezing and then jumping.
+ */
+function interpolate(r, now) {
   const snaps = r.snaps
   if (snaps.length === 0) return
+  const target = Math.min(MAX_DELAY_MS, Math.max(MIN_DELAY_MS, r.gap + r.peak + 20))
+  r.delay += Math.max(-1, Math.min(1, target - r.delay))
+  const renderTime = now - r.delay
   let i = snaps.length - 1
   while (i > 0 && snaps[i - 1].t > renderTime) i -= 1
   const b = snaps[i]
   const a = snaps[Math.max(0, i - 1)]
   const span = b.t - a.t
-  const t = span > 0 ? Math.min(1, Math.max(0, (renderTime - a.t) / span)) : 1
   _prev.copy(r.position)
-  r.position.set(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t)
-  r.yaw = lerpAngle(a.r, b.r, t)
+  if (renderTime > b.t && span > 0 && span < 400) {
+    // Starved: carry on at their last velocity, fading out. The velocity is the last two
+    // updates' distance over their usual spacing - not over how far apart they arrived:
+    // after a hiccup they come in a burst, almost together, which would read as a sprint.
+    const over = Math.min(renderTime - b.t, MAX_EXTRAPOLATE_MS)
+    const ahead = over * (1 - over / (MAX_EXTRAPOLATE_MS * 2))
+    const k = ahead / Math.max(span, r.gap, 40)
+    r.position.set(b.x + (b.x - a.x) * k, b.y + (b.y - a.y) * k, b.z + (b.z - a.z) * k)
+    r.yaw = b.r
+  } else {
+    const t = span > 0 ? Math.min(1, Math.max(0, (renderTime - a.t) / span)) : 1
+    r.position.set(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t)
+    r.yaw = lerpAngle(a.r, b.r, t)
+  }
   // Drop snapshots we've moved past, keeping one to interpolate from.
   while (snaps.length > 2 && snaps[1].t < renderTime) snaps.shift()
 }
@@ -171,14 +196,13 @@ export function RemotePlayers() {
     const delta = Math.min(rawDelta, 0.05)
     const settings = getQuality()
     const now = performance.now()
-    const renderTime = now - INTERP_DELAY_MS
     const t = state.clock.elapsedTime
 
     let instance = 0
     let plate = 0
 
     for (const r of remotePlayers.values()) {
-      interpolate(r, renderTime)
+      interpolate(r, now)
       const moved = _prev.distanceTo(r.position)
       r.speed = r.speed * 0.8 + (moved / Math.max(delta, 1e-3)) * 0.2
       r.shadow.position.copy(r.position)
